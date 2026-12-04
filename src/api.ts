@@ -285,12 +285,22 @@ sub.on('message', (channel: string, message: string) => {
 });
 
 // MQTT broker queue: messages it holds (for ingest's sessions, in flight to it), from mosquitto's $SYS topics.
+// The store count also includes retained messages, mostly mosquitto's own retained $SYS stats (~56 at rest),
+// so the queue is the store count minus the retained count.
+const STORE = '$SYS/broker/store/messages/count';
+const RETAINED = '$SYS/broker/retained messages/count';
 let brokerQueue: number | null = null;
+let stored: number | null = null;
+let retained = 0;
 const sys = mqtt.connect(config.mqttUrl, { clientId: `api-sys-${os.hostname()}`, reconnectPeriod: 2000 });
-sys.on('connect', () => sys.subscribe('$SYS/broker/store/messages/count'));
-sys.on('message', (_t, m) => { brokerQueue = Number(m.toString()); });
+sys.on('connect', () => sys.subscribe([STORE, RETAINED]));
+sys.on('message', (t, m) => {
+  if (t === STORE) stored = Number(m.toString());
+  else if (t === RETAINED) retained = Number(m.toString());
+  brokerQueue = stored == null ? null : Math.max(0, stored - retained);
+});
 sys.on('error', () => {});
-sys.on('offline', () => { brokerQueue = null; });
+sys.on('offline', () => { brokerQueue = null; stored = null; });
 
 app.get<{ Querystring: { vest?: string } }>('/live', (req, reply) => {
   reply.hijack();
